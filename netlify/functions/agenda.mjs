@@ -37,7 +37,7 @@ function safeKey(s) {
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" }
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" }
   });
 }
 
@@ -302,11 +302,32 @@ function mergeAcademyForTeacher(existingAcademy, incomingAcademy, email) {
   return current;
 }
 
-function projectStateForRole(data, role, user) {
+// Production calendar is private, seeded only for authorized roles.
+function seedFilms(test) {
+  const groups = [
+    ['regia-avanzata', '2027-03-01', ['Chiara Simosis','Stefano Piri','Carlo Panna','Giulia Montanelli']],
+    ['regia', '2027-05-02', ['Alexandro Mantovan','Elisa Berardi','Thomas Bertorello','Gabriele Buzzotta','Gioele Pesce; Emanuele Levati','Lorenzo Capra','Pedro Meneces','Alessandro Sobrero']]
+  ];
+  const add = (date, n) => new Date(Date.parse(date+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+  return {'2026/2027': groups.flatMap(([course, start, names]) => names.map((name,i) => ({
+    id: course+'-'+(i+1), course, director: test ? 'Regista TEST '+(i+1) : name,
+    title:'', pickup:add(start,i*4), shoot:add(start,i*4+1), edit:add(start,i*4+4),
+    status:'plan', crew:{}, notes:''
+  })))};
+}
+function validFilms(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 100) return false;
+  const date = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(Date.parse(v)).toISOString().slice(0,10) === v;
+  const text = (v, max) => typeof v === 'string' && v.length <= max;
+  return Object.entries(value).every(([year,films]) => /^\d{4}\/\d{4}$/.test(year) && Array.isArray(films) && films.length <= 100 && new Set(films.map(f=>f?.id)).size===films.length && films.every(f=> f && text(f.id,120) && f.id && ['regia','regia-avanzata'].includes(f.course) && text(f.director,500) && text(f.title,500) && date(f.pickup) && date(f.shoot) && date(f.edit) && f.pickup <= f.shoot && Date.parse(f.edit)-Date.parse(f.shoot)>=3*86400000 && ['plan','ready','shoot','edit','done'].includes(f.status) && text(f.notes,12000) && f.crew && typeof f.crew==='object' && !Array.isArray(f.crew) && Object.keys(f.crew).length <= 20 && Object.entries(f.crew).every(([k,v])=>text(k,80)&&text(v,1000))));
+}
+
+function projectStateForRole(data, role, user, test = false) {
   if (!data || typeof data !== "object") return null;
-  if (role === "admin") return cloneJson(data);
+  if (role === "admin") { const projected=cloneJson(data); if (!projected.filmProductions) projected.filmProductions=seedFilms(test); return projected; }
   if (role === "socio") {
     const projected = cloneJson(data);
+    if (!projected.filmProductions) projected.filmProductions=seedFilms(test);
     // Il Socio gestisce quote/pagamenti degli studenti, ma non riceve
     // le future voci amministrative generali (spese, altre entrate, bilancio).
     projected.administration = { expenses: [], otherIncome: [], notes: "" };
@@ -333,10 +354,14 @@ function projectStateForRole(data, role, user) {
   };
 }
 
-function mergeStateForRole(existing, incoming, role, user) {
+function mergeStateForRole(existing, incoming, role, user, test = false) {
   const current = existing && typeof existing === "object" ? cloneJson(existing) : {};
   const payload = incoming && typeof incoming === "object" ? cloneJson(incoming) : {};
 
+  if (role === "admin" || role === "socio") {
+    // Older clients and imports without this field must not erase productions.
+    if (!Object.prototype.hasOwnProperty.call(payload,"filmProductions")) payload.filmProductions=cloneJson(current.filmProductions || seedFilms(test));
+  }
   if (role === "admin") return payload;
   if (role === "socio") {
     return {
@@ -436,7 +461,7 @@ export default async (req, context) => {
       const shared = await loadForContext();
       return json({
         ok: true,
-        data: projectStateForRole(shared.data, role, user),
+        data: projectStateForRole(shared.data, role, user, IS_TEST),
         updatedAt: shared.data?.updatedAt || null,
         key: stateKey,
         shared: true,
@@ -490,16 +515,17 @@ export default async (req, context) => {
             message: "Il cloud contiene modifiche piu recenti. Aggiorna prima di salvare.",
             remoteUpdatedAt: current?.updatedAt || null,
             key: stateKey,
-            data: projectStateForRole(current, role, user)
+            data: projectStateForRole(current, role, user, IS_TEST)
           }, 409);
         }
       }
 
       const sanitizedPayload = cloneJson(payload);
       if (role === "admin" || role === "socio") {
+        if (Object.prototype.hasOwnProperty.call(sanitizedPayload,'filmProductions') && !validFilms(sanitizedPayload.filmProductions)) return json({ok:false,error:'Calendario cortometraggi non valido'},400);
         sanitizedPayload.academy = stampFinanceMutations(current?.academy, sanitizedPayload.academy, user, role);
       }
-      const nextState = mergeStateForRole(current, sanitizedPayload, role, user);
+      const nextState = mergeStateForRole(current, sanitizedPayload, role, user, IS_TEST);
       nextState.dataVersion = Math.max(Number(nextState.dataVersion || 0), CURRENT_DATA_VERSION);
       // Guard against accidental mass deletion caused by stale/empty clients.
       const count = (obj) => ({

@@ -1,0 +1,45 @@
+SDAC STUDIO 4.1 - CALENDARIO CORTOMETRAGGI
+
+INSTALLAZIONE (aggiornamento dei soli file modificati)
+Prima del deploy, eseguire un export JSON di sicurezza da Admin.
+Sostituire in GitHub, nella radice del progetto:
+  index.html
+  app.js
+  style.css
+  service-worker.js
+  netlify.toml
+Sostituire, mantenendo il percorso esatto:
+  netlify/functions/agenda.mjs
+Non sostituire account.js, manifest, icone, oggi/ o altre funzioni.
+Questo file di istruzioni non deve essere caricato nel sito.
+Il repository deve essere privato: la funzione server contiene i nominativi
+iniziali delle produzioni, non inseriti nel JavaScript pubblico del browser.
+
+Dopo il deploy, aprire SDAC Studio, fare un aggiornamento della pagina e
+premere il pulsante Cloud. Accedere come Admin o Socio e aprire il pannello
+Calendario cortometraggi in fondo alla scheda Calendario.
+La programmazione iniziale viene fornita dal server solo se non esiste gia
+l'archivio cortometraggi; viene persistita con il primo salvataggio Cloud.
+Non vengono alterate le iscrizioni ai corsi. Negli ambienti Netlify di test
+sono usati nominativi fittizi, per non mostrare quelli degli studenti.
+
+FUNZIONI
+- Calendario a barre, schede, partecipazioni; 4 + 8 produzioni 2026/2027.
+- Compilazione troupe per selezione studenti o inserimento manuale; usare ;
+  per separare piu persone nello stesso ruolo. Titolo e note inizialmente vuoti.
+- Date modificabili, 3 giorni di riprese e 2 di montaggio, spostamento automatico.
+- Avvisi su attrezzatura, persone e ruoli mancanti, non bloccanti.
+- Eventi generati dal calendario dei cortometraggi senza duplicare i dati.
+- Esporta PDF / Stampa: selezionare un corso o entrambi, troupe e note opzionali.
+  Si apre una pagina di stampa A4 orizzontale: scegliere Salva come PDF.
+  Le note interne sono escluse per impostazione predefinita.
+- Nuove produzioni per gli anni accademici presenti nel gestionale.
+- Salvataggio Cloud esistente con revisione e backup preventivo.
+
+VERIFICA
+Controlli sintattici JavaScript e test logici su date, permessi, preservazione
+dati, generazione eventi, schede e partecipazioni superati in ambiente locale.
+Test completo del browser, della stampa e del deploy Netlify non eseguito:
+il browser di verifica blocca navigazione e stampa. Nessuna modifica online.
+Prima di usare in produzione, verificare su un deploy di anteprima con Admin,
+Socio, Docente e Studente; salvare una scheda e controllare da un altro account.

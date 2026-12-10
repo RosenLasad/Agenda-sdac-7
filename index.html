@@ -364,6 +364,23 @@
             <div class="calListGrid" id="calListGrid"></div>
           </div>
         </div>
+        <div class="card collapsible collapsed filmsCard" id="filmsCard" hidden>
+          <div class="cardHeader collapsibleHeader" role="button" tabindex="0" aria-expanded="false" aria-controls="filmsBody">
+            <h2>🎬 Calendario cortometraggi</h2><span class="chev">▾</span>
+          </div>
+          <div class="cardBody" id="filmsBody">
+            <div class="filmsToolbar">
+              <label>Anno accademico <select id="filmsYear"></select></label>
+              <div class="filmsTabs" aria-label="Corso"><button type="button" class="btn primary" data-film-course="regia-avanzata">Regia Avanzata</button><button type="button" class="btn" data-film-course="regia">Regia</button></div>
+            </div>
+            <p class="hint" id="filmsSummary"></p>
+            <div class="filmsToolbar"><div class="filmsTabs"><button type="button" class="btn primary" data-film-view="timeline">Calendario</button><button type="button" class="btn" data-film-view="cards">Schede</button><button type="button" class="btn" data-film-view="people">Partecipazioni</button></div>
+              <button type="button" class="btn" id="filmsAdd">+ Cortometraggio</button></div>
+            <div id="filmsContent"></div><div id="filmsWarnings"></div><div id="filmsEditor" hidden></div>
+            <div class="filmsExport"><label><input type="checkbox" id="filmsPdfAll" checked> Entrambi i corsi</label><label><input type="checkbox" id="filmsPdfCrew" checked> Includi troupe</label><label><input type="checkbox" id="filmsPdfNotes"> Includi note interne</label><button type="button" class="btn primary" id="filmsPdf">Esporta PDF / Stampa</button></div>
+            <p class="hint">Riservato ad Admin e Soci. Il PDF contiene solo i dati selezionati; le note interne sono escluse per impostazione predefinita.</p>
+          </div>
+        </div>
       </div>
     </section>
 

@@ -1014,6 +1014,7 @@
       cloudSessionVerified = false;
       cloudSessionUserKey = isLoggedIn() ? getCurrentCloudUserKey() : null;
       stopRemotePolling();
+      if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; }
       if(remoteSaveTimer){ clearTimeout(remoteSaveTimer); remoteSaveTimer = null; }
       if(remotePullTimer){ clearTimeout(remotePullTimer); remotePullTimer = null; }
       remoteSyncInFlight = false;
@@ -1142,7 +1143,7 @@
         setCloudStatus("forbidden");
         return;
       }
-      if(remoteSyncInFlight || remoteSaveInFlight){
+      if(remoteSyncInFlight || remoteSaveInFlight || (!mandatory && (saveTimer || remoteSaveTimer))){
         if(mandatory) setCloudStatus("locked");
         return;
       }
@@ -1185,6 +1186,7 @@
           }
           applyRemoteState(remote);
           cloudSessionVerified = true;
+          renderFilms();renderCalendar();renderAgendaWeek();if(selectedISO)renderDayEvents();
           setCloudWriteLock(false);
           setCloudStatus("ok");
           return;
@@ -2473,6 +2475,7 @@ if(openTodosBtn){
       state.updatedAt = new Date().toISOString();
       if(saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(function(){
+        saveTimer = null;
         try{
           localStorage.setItem(getStorageKey(), JSON.stringify(state));
           updateStorageStatus(true);
@@ -2606,7 +2609,7 @@ if(openTodosBtn){
     }
 
     function sortedEventsFor(dateISO){
-      var arr = (state.events[dateISO] || []).slice();
+      var arr = (state.events[dateISO] || []).slice().concat(filmGeneratedEvents(dateISO));
       arr.sort(function(a,b){
         var at = a.time || "";
         var bt = b.time || "";
@@ -2722,8 +2725,10 @@ setTimeout(function(){ try{ btnCloseDay.focus(); }catch(e){} }, 30);
         del.innerHTML = iconSvg("trash");
         del.addEventListener("click", function(){ deleteEvent(iso, ev.id); });
 
-        actions.appendChild(edit);
-        actions.appendChild(del);
+        if(ev.filmId){
+          edit.title="Apri scheda cortometraggio";edit.setAttribute("aria-label","Apri scheda cortometraggio");
+          var openFilmBtn=edit.cloneNode(true);openFilmBtn.addEventListener("click",function(){openFilmFromDay(ev);});actions.appendChild(openFilmBtn);
+        }else{actions.appendChild(edit);actions.appendChild(del);}
 
         item.appendChild(left);
         item.appendChild(actions);
@@ -4010,7 +4015,104 @@ todoActiveList.appendChild(item);
       st.updatedAt=new Date().toISOString();financePaymentAmount.value="";financePaymentNote.value="";financePaymentKind.value="payment";touchAndSave();refreshFinanceModal();renderAdministration();renderStudents();
     }
 
+    // Calendario cortometraggi: private shared state, not duplicated in events.
+    var filmsCourse = 'regia-avanzata', filmsView = 'timeline', filmsYear = '2026/2027';
+    var filmsDraft = null, filmsRenderKey = null;
+    var filmRoles = [['operator','Operatore / D.O.P.','operatore-dop'],['editor','Montatore','montaggio'],['continuity','Segreteria di edizione',''],['sound','Fonico','tecnico-suono'],['runner','Runner',''],['other','Altri collaboratori','']];
+    var filmStatus = {plan:'Da organizzare',ready:'Confermato',shoot:'In produzione',edit:'In montaggio',done:'Completato'};
+    function filmAllowed(){ return ['admin','socio'].includes(getCurrentAccessRole()); }
+    function filmAddDays(iso,n){ var d=parseISO(iso); d.setDate(d.getDate()+n); return isoDate(d); }
+    function filmDate(iso){ return parseISO(iso).toLocaleDateString('it-IT',{day:'numeric',month:'short'}); }
+    function filmRange(start,n){ return filmDate(start)+' – '+filmDate(filmAddDays(start,n-1)); }
+    function filmCourseName(c){ return c==='regia-avanzata'?'Regia Avanzata':'Regia'; }
+    function filmNames(v){ return String(v||'').split(/[;\n]+/).map(s=>s.trim()).filter(Boolean); }
+    function filmDisplayNames(v){ return filmNames(v).join(' / '); }
+    function filmAll(year){ return Array.isArray(state.filmProductions?.[year])?state.filmProductions[year]:[]; }
+    function filmList(){ return filmAll(filmsYear).filter(f=>f.course===filmsCourse).slice().sort((a,b)=>a.shoot.localeCompare(b.shoot)||a.id.localeCompare(b.id)); }
+    function filmPhases(f){ return [{key:'pickup',cat:'attrezzatura',label:'Ritiro',start:f.pickup,end:f.pickup},{key:'shoot',cat:'riprese',label:'Riprese',start:f.shoot,end:filmAddDays(f.shoot,2)},{key:'edit',cat:'montaggio',label:'Montaggio',start:f.edit,end:filmAddDays(f.edit,1)}]; }
+    function filmOverlap(a,b){ return a.start<=b.end&&b.start<=a.end; }
+    function filmSafe(v){ return escapeHtml(String(v??'')); }
+    function filmGeneratedEvents(date){
+      if(!filmAllowed()||!cloudSessionVerified) return [];
+      var out=[];
+      Object.entries(state.filmProductions||{}).forEach(([year,films])=>films.forEach(f=>filmPhases(f).forEach(p=>{
+        if(date>=p.start&&date<=p.end) out.push({id:'film:'+year+':'+f.id+':'+p.key, filmId:f.id, filmYear:year,filmCourse:f.course,cat:p.cat,time:'',title:p.label+' · '+(filmDisplayNames(f.director)||'Regista da assegnare'),notes:filmCourseName(f.course)+(f.title?' · '+f.title:'')+' · '+(p.key==='pickup'?'Ritiro attrezzatura':'Giorno '+(Math.round((Date.parse(date)-Date.parse(p.start))/86400000)+1)+' di '+(p.key==='shoot'?3:2)),createdAt:''});
+      })));
+      return out;
+    }
+    function filmCloseEditor(){ filmsDraft=null; var e=$('#filmsEditor'); if(e){e.hidden=true;e.innerHTML='';} }
+    function filmConfirmClose(){ if(!filmsDraft)return true; if(!confirm('Chiudere la scheda senza salvare le modifiche?'))return false; filmCloseEditor();return true; }
+    function filmResetSession(){ filmsRenderKey=null; filmCloseEditor(); if(typeof selectedISO!=='undefined'&&selectedISO){closeDayDirect();dayEventsList.innerHTML='';} filmsYear='2026/2027';filmsCourse='regia-avanzata';filmsView='timeline'; var c=$('#filmsCard'); if(c)setCollapsed(c,true); }
+    function filmWritable(){ if(!filmAllowed()||!cloudSessionVerified||remoteWriteLocked||remoteSaveInFlight||remoteSyncInFlight){ alert('Attendi la verifica del Cloud SDAC o completa il salvataggio in corso.');return false;} return true; }
+    function filmStudents(){ return (state.academy?.years?.[filmsYear]?.students||[]).slice().sort((a,b)=>fullStudentName(a).localeCompare(fullStudentName(b),'it')); }
+    function filmPeople(f){ var entries=[]; var phases=filmPhases(f); var add=(value,role,periods)=>filmNames(value).forEach(name=>entries.push({name,role,periods})); add(f.director,'Regista',phases); filmRoles.forEach(([key,label])=>add(f.crew?.[key],label,key==='editor'?[phases[2]]:[phases[1]])); return entries; }
+    function filmWarnings(){
+      var all=filmAll(filmsYear), result=[];
+      all.forEach((f,i)=>{ if(f.course===filmsCourse && (!f.director||['operator','editor','sound','continuity'].some(k=>!String(f.crew?.[k]||'').trim())))result.push('Troupe da completare: '+(filmDisplayNames(f.director)||'Regista da assegnare'));
+        all.slice(i+1).forEach(g=>{ if(f.course!==filmsCourse&&g.course!==filmsCourse)return;
+          var fp=filmPhases(f),gp=filmPhases(g),fn=filmDisplayNames(f.director)||f.id,gn=filmDisplayNames(g.director)||g.id;
+          if(filmOverlap({start:f.pickup,end:fp[1].end},{start:g.pickup,end:gp[1].end}))result.push('Verificare attrezzatura: '+fn+' / '+gn+' (ritiro o riprese sovrapposti)');
+          var clashes=new Set(); filmPeople(f).forEach(a=>filmPeople(g).forEach(b=>{if(a.name.toLocaleLowerCase('it')===b.name.toLocaleLowerCase('it')&&a.periods.some(p=>b.periods.some(q=>filmOverlap(p,q))))clashes.add(a.name);})); clashes.forEach(name=>result.push('Sovrapposizione: '+name+' · '+fn+' / '+gn));
+        });
+      }); return result;
+    }
+    function filmTimeline(list){
+      if(!list.length)return '<p class="hint">Nessuna produzione per questo corso.</p>';
+      var start=list.map(f=>f.pickup).sort()[0],end=list.map(f=>filmAddDays(f.edit,1)).sort().pop();
+      var days=Math.round((Date.parse(end)-Date.parse(start))/86400000)+1;
+      if(days>120)return '<p class="hint">Intervallo superiore a 120 giorni: consulta le schede.</p>'+filmCards(list);
+      var dates=Array.from({length:days},(_,i)=>filmAddDays(start,i));
+      var h='<div class="filmsLegend"><span class="filmPhase pickup">Ritiro</span><span class="filmPhase shoot">Riprese</span><span class="filmPhase edit">Montaggio</span></div><div class="filmsScroll" tabindex="0" aria-label="Calendario produzioni, scorrimento orizzontale"><table class="filmsTimeline"><thead><tr><th>Regista</th>';
+      dates.forEach(d=>{h+='<th class="'+([0,6].includes(parseISO(d).getDay())?'weekend':'')+'" title="'+filmSafe(d)+'">'+parseISO(d).getDate()+'<small>'+MONTHS_IT[parseISO(d).getMonth()].slice(0,3)+'</small></th>';});h+='</tr></thead><tbody>';
+      list.forEach(f=>{h+='<tr><th><button class="filmName" type="button" data-film-open="'+filmSafe(f.id)+'">'+filmSafe(filmDisplayNames(f.director)||'Da assegnare')+'</button></th>';var phases=filmPhases(f); dates.forEach(d=>{var matches=phases.filter(x=>d>=x.start&&d<=x.end);h+='<td>'+matches.map(p=>'<button type="button" data-film-open="'+filmSafe(f.id)+'" class="filmPhase '+p.key+'" title="'+filmSafe(p.label+' · '+filmDate(d)+' · '+filmDisplayNames(f.director))+'" aria-label="'+filmSafe(p.label+' '+filmDate(d)+' '+filmDisplayNames(f.director))+'">'+({pickup:'R',shoot:'P',edit:'M'})[p.key]+'</button>').join('')+'</td>';});h+='</tr>';});
+      return h+'</tbody></table></div><p class="hint">Tocca una produzione per modificarla. Scorri orizzontalmente per vedere tutte le date.</p>'+filmCards(list,true);
+    }
+    function filmCards(list,compact){ return '<div class="filmsCards '+(compact?'filmsCompact':'')+'">'+list.map(f=>'<button type="button" class="filmCardButton" data-film-open="'+filmSafe(f.id)+'"><div class="filmCardHead"><strong>'+filmSafe(filmDisplayNames(f.director)||'Regista da assegnare')+'</strong><span class="filmStatus">'+filmSafe(filmStatus[f.status]||'Da organizzare')+'</span></div>'+(f.title?'<div>'+filmSafe(f.title)+'</div>':'')+'<div class="filmCardDates"><span><b>Ritiro</b> '+filmDate(f.pickup)+'</span><span><b>Riprese</b> '+filmRange(f.shoot,3)+'</span><span><b>Montaggio</b> '+filmRange(f.edit,2)+'</span></div>'+(!compact?'<div class="hint">'+filmRoles.filter(([k])=>f.crew?.[k]).map(([k,l])=>filmSafe(l+': '+filmDisplayNames(f.crew[k]))).join(' · ')+'</div>':'')+'</button>').join('')+'</div>'; }
+    function filmParticipation(){ var rows=new Map(); var addName=n=>{var k=n.toLocaleLowerCase('it');if(!rows.has(k))rows.set(k,{name:n,roles:{},films:new Set()});return rows.get(k);};filmStudents().forEach(st=>addName(fullStudentName(st)));filmAll(filmsYear).forEach(f=>filmPeople(f).forEach(p=>{var row=addName(p.name);row.roles[p.role]=(row.roles[p.role]||0)+1;row.films.add(f.id);}));var cols=['Regista',...filmRoles.map(r=>r[1])];return '<p class="hint">Riepilogo di entrambi i corsi, inclusi studenti senza assegnazioni. Totale = cortometraggi distinti.</p><div class="filmsScroll"><table class="filmsPeople"><thead><tr><th>Nome</th>'+cols.map(c=>'<th>'+filmSafe(c)+'</th>').join('')+'<th>Totale</th></tr></thead><tbody>'+[...rows.values()].sort((a,b)=>b.films.size-a.films.size||a.name.localeCompare(b.name,'it')).map(r=>'<tr><th>'+filmSafe(r.name)+'</th>'+cols.map(c=>'<td>'+(r.roles[c]||0)+'</td>').join('')+'<td><b>'+r.films.size+'</b></td></tr>').join('')+'</tbody></table></div>'; }
+    function renderFilms(){
+      var card=$('#filmsCard');if(!card)return;
+      card.hidden=!filmAllowed();if(card.hidden){filmsRenderKey=null;filmCloseEditor();$('#filmsContent').innerHTML='';$('#filmsWarnings').innerHTML='';$('#filmsSummary').textContent='';$('#filmsYear').innerHTML='';return;}
+      var ready=cloudSessionVerified&&!!state.filmProductions;
+      if(!ready){filmsRenderKey=null;$('#filmsContent').innerHTML='<p class="hint">Calendario disponibile dopo la verifica del Cloud.</p>';$('#filmsWarnings').innerHTML='';$('#filmsSummary').textContent='';return;}
+      var years=[...new Set(['2026/2027',...Object.keys(state.academy?.years||{}),...Object.keys(state.filmProductions||{})])].sort();
+      if(!years.includes(filmsYear))filmsYear=years[0];var year=$('#filmsYear');year.innerHTML=years.map(y=>'<option>'+filmSafe(y)+'</option>').join('');year.value=filmsYear;
+      card.querySelectorAll('[data-film-course]').forEach(b=>{b.classList.toggle('primary',b.dataset.filmCourse===filmsCourse);b.setAttribute('aria-pressed',String(b.dataset.filmCourse===filmsCourse));});card.querySelectorAll('[data-film-view]').forEach(b=>{b.classList.toggle('primary',b.dataset.filmView===filmsView);b.setAttribute('aria-pressed',String(b.dataset.filmView===filmsView));});
+      var list=filmList();var renderKey=JSON.stringify([filmsYear,filmsCourse,filmsView,filmAll(filmsYear),filmStudents().map(st=>[st.id,fullStudentName(st),st.courseIds]),years]);if(renderKey===filmsRenderKey)return;filmsRenderKey=renderKey;$('#filmsSummary').textContent=list.length+' cortometraggi · '+filmCourseName(filmsCourse)+' · '+filmsYear+(list.length?' · dal '+filmDate(list.map(f=>f.pickup).sort()[0])+' al '+filmDate(list.map(f=>filmAddDays(f.edit,1)).sort().pop()):'');
+      $('#filmsContent').innerHTML=filmsView==='people'?filmParticipation():filmsView==='cards'?filmCards(list):filmTimeline(list);
+      var warnings=filmWarnings();$('#filmsWarnings').innerHTML=warnings.length?'<details class="filmsAlerts"><summary>⚠ '+warnings.length+' segnalazioni organizzative</summary><ul>'+warnings.map(w=>'<li>'+filmSafe(w)+'</li>').join('')+'</ul></details>':'<p class="hint">Nessuna sovrapposizione rilevata.</p>';
+    }
+    function filmPersonField(key,label,value,course){
+      var students=filmStudents(),preferred=course?students.filter(st=>(st.courseIds||[]).includes(course)):[],others=students.filter(st=>!preferred.includes(st));
+      var options=arr=>arr.map(st=>'<option value="'+filmSafe(fullStudentName(st))+'">'+filmSafe(fullStudentName(st))+'</option>').join('');
+      return '<div class="filmField"><label for="film-field-'+key+'">'+filmSafe(label)+'</label><input id="film-field-'+key+'" name="'+key+'" value="'+filmSafe(value||'')+'" maxlength="'+(key==='director'?500:1000)+'" placeholder="Nomi separati da ;"><select data-film-person="'+key+'" aria-label="Aggiungi studente a '+filmSafe(label)+'"><option value="">+ Seleziona studente</option>'+(preferred.length?'<optgroup label="Iscritti al corso">'+options(preferred)+'</optgroup>':'')+(others.length?'<optgroup label="'+(preferred.length?'Altri studenti':'Studenti')+'">'+options(others)+'</optgroup>':'')+'</select></div>';
+    }
+    function filmOpen(id){
+      if(!filmAllowed()||!cloudSessionVerified||!state.filmProductions||!filmConfirmClose())return;
+      var list=filmAll(filmsYear),existing=list.find(f=>f.id===id);if(id&&!existing)return;
+      var defaultPickup=filmList().length?filmAddDays(filmList().slice(-1)[0].pickup,4):isoDate(getTodayDate());
+      var f=existing||{id:uid(),course:filmsCourse,director:'',title:'',pickup:defaultPickup,shoot:filmAddDays(defaultPickup,1),edit:filmAddDays(defaultPickup,4),status:'plan',crew:{},notes:''};
+      filmsDraft={year:filmsYear,id:f.id,base:existing?JSON.stringify(existing):null};var e=$('#filmsEditor');e.hidden=false;
+      e.innerHTML='<form id="filmForm"><div class="filmCardHead"><h3>'+filmSafe(filmDisplayNames(f.director)||'Nuovo cortometraggio')+'</h3><button type="button" class="btn" id="filmCancel">Chiudi</button></div><div class="filmEditGrid">'+filmPersonField('director','Regista/i',f.director,f.course)+'<div class="filmField"><label for="filmTitle">Titolo del cortometraggio</label><input id="filmTitle" name="title" maxlength="500" value="'+filmSafe(f.title)+'"><label for="filmStatus">Stato</label><select id="filmStatus" name="status">'+Object.entries(filmStatus).map(([k,v])=>'<option value="'+k+'" '+(f.status===k?'selected':'')+'>'+v+'</option>').join('')+'</select></div></div><h4>Date di produzione</h4><div class="filmEditGrid filmDateGrid">'+[['pickup','Ritiro attrezzatura'],['shoot','Inizio riprese (3 giorni)'],['edit','Inizio montaggio (2 giorni)']].map(([key,l])=>'<div class="filmField"><label for="film-'+key+'">'+l+'</label><input required type="date" id="film-'+key+'" name="'+key+'" value="'+filmSafe(f[key])+'"><small id="film-end-'+key+'"></small></div>').join('')+'</div><label class="filmShift"><input id="filmAuto" type="checkbox" checked> Sposta automaticamente le fasi successive quando cambio data</label><h4>Troupe</h4><div class="filmEditGrid">'+filmRoles.map(([k,l,c])=>filmPersonField(k,l,f.crew?.[k],c)).join('')+'</div><div class="filmField"><label for="filmNotes">Note di produzione (interne)</label><textarea id="filmNotes" name="notes" rows="4" maxlength="12000">'+filmSafe(f.notes)+'</textarea></div><p class="hint">Salvataggio condiviso nel Cloud. I nomi possono anche essere digitati manualmente.</p><div class="filmsToolbar"><button class="btn primary" type="submit">Salva scheda</button>'+(existing?'<button class="btn danger" type="button" id="filmDelete">Elimina cortometraggio</button>':'')+'</div></form>';
+      var form=$('#filmForm'); var refreshEnds=()=>{['shoot','edit'].forEach(k=>{var v=form.elements[k].value;$('#film-end-'+k).textContent=v?'Fino al '+filmDate(filmAddDays(v,k==='shoot'?2:1)):'';});};refreshEnds();
+      form.addEventListener('change',ev=>{var t=ev.target;if(t.dataset.filmPerson&&t.value){var field=form.elements[t.dataset.filmPerson],names=filmNames(field.value);if(!names.includes(t.value))names.push(t.value);field.value=names.join('; ');t.value='';}if($('#filmAuto').checked&&t.value){if(t.name==='pickup'){form.elements.shoot.value=filmAddDays(t.value,1);form.elements.edit.value=filmAddDays(t.value,4);}if(t.name==='shoot')form.elements.edit.value=filmAddDays(t.value,3);}refreshEnds();});
+      $('#filmCancel').onclick=filmConfirmClose;
+      if(existing)$('#filmDelete').onclick=()=>{if(!filmWritable()||!confirm('Eliminare questa produzione dal calendario condiviso?'))return;var current=filmAll(filmsYear).find(x=>x.id===f.id);if(JSON.stringify(current)!==filmsDraft.base){alert('Scheda aggiornata da un altro utente: riaprila prima di eliminarla.');return;}state.filmProductions[filmsYear]=filmAll(filmsYear).filter(x=>x.id!==f.id);filmCloseEditor();touchAndSave();renderAll();};
+      form.onsubmit=ev=>{ev.preventDefault();if(!filmWritable()||!filmsDraft)return;var current=filmAll(filmsYear).find(x=>x.id===f.id);if((current?JSON.stringify(current):null)!==filmsDraft.base){alert('Scheda modificata da un altro utente. Copia eventuali modifiche e riapri la versione aggiornata.');return;}var data=new FormData(form),v=k=>String(data.get(k)||'').trim();if(v('pickup')>v('shoot')||v('edit')<filmAddDays(v('shoot'),3)){alert('Controlla le date: il ritiro deve precedere o coincidere con le riprese e il montaggio deve iniziare dopo i tre giorni di riprese.');return;}var next={id:f.id,course:f.course,director:v('director'),title:v('title'),pickup:v('pickup'),shoot:v('shoot'),edit:v('edit'),status:v('status'),crew:Object.fromEntries(filmRoles.map(([k])=>[k,v(k)])),notes:v('notes')};var updated=filmAll(filmsYear).filter(x=>x.id!==f.id);updated.push(next);state.filmProductions[filmsYear]=updated;filmCloseEditor();touchAndSave();renderAll();};
+      e.scrollIntoView({behavior:'smooth',block:'start'});
+    }
+    function filmPrint(){
+      if(!filmAllowed()||!cloudSessionVerified||!state.filmProductions)return;
+      if(filmsDraft){alert('Salva o chiudi la scheda prima di esportare il calendario.');return;}
+      var all=$('#filmsPdfAll').checked,crew=$('#filmsPdfCrew').checked,notes=$('#filmsPdfNotes').checked;
+      var html='<!doctype html><html lang="it"><head><meta charset="utf-8"><title>SDAC - Calendario cortometraggi '+filmSafe(filmsYear)+'</title><style>@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#252525;margin:0}h1{font-size:23px;margin:0 0 5px;color:#742735}h2{font-size:17px;margin:20px 0 8px}p{margin:4px 0 10px;color:#555}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #ccc;padding:7px;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;text-align:left}thead{display:table-header-group}tr{break-inside:avoid}small{display:block;color:#444;margin-top:3px;white-space:pre-wrap}section{break-before:page}section:first-of-type{break-before:auto}.printBtn{margin:12px 0}@media print{.printBtn{display:none}}@media screen{body{padding:18px}}</style></head><body><h1>SDAC · Calendario cortometraggi</h1><p>Scuola d’Arte Cinematografica di Genova · Anno accademico '+filmSafe(filmsYear)+'</p><button class="printBtn" onclick="window.print()">Stampa / Salva come PDF</button>';
+      (all?['regia-avanzata','regia']:[filmsCourse]).forEach(course=>{var list=filmAll(filmsYear).filter(f=>f.course===course).sort((a,b)=>a.shoot.localeCompare(b.shoot));html+='<section><h2>'+filmCourseName(course)+' · '+list.length+' cortometraggi</h2><table><thead><tr><th style="width:22%">Regista / titolo</th><th>Ritiro</th><th>Riprese</th><th>Montaggio</th>'+(crew?'<th style="width:30%">Troupe</th>':'')+(notes?'<th style="width:20%">Note</th>':'')+'</tr></thead><tbody>'+list.map(f=>'<tr><td><b>'+filmSafe(filmDisplayNames(f.director)||'Da assegnare')+'</b>'+(f.title?'<small>'+filmSafe(f.title)+'</small>':'')+'</td><td>'+filmDate(f.pickup)+'</td><td>'+filmRange(f.shoot,3)+'</td><td>'+filmRange(f.edit,2)+'</td>'+(crew?'<td>'+filmRoles.filter(([k])=>f.crew?.[k]).map(([k,l])=>'<small><b>'+filmSafe(l)+':</b> '+filmSafe(filmDisplayNames(f.crew[k]))+'</small>').join('')+'</td>':'')+(notes?'<td><small>'+filmSafe(f.notes)+'</small></td>':'')+'</tr>').join('')+'</tbody></table></section>';});
+      html+='<p>Programmazione soggetta ad aggiornamenti.</p></body></html>';var w=window.open('','_blank');if(!w){alert('Consenti le finestre popup per esportare il PDF.');return;}w.document.open();w.document.write(html);w.document.close();w.opener=null;w.focus();setTimeout(()=>w.print(),200);
+    }
+    function initFilms(){var card=$('#filmsCard');wireCollapse(card);card.addEventListener('click',ev=>{var b=ev.target.closest('button');if(!b||!filmAllowed())return;if(b.dataset.filmCourse){if(b.dataset.filmCourse!==filmsCourse&&filmConfirmClose()){filmsCourse=b.dataset.filmCourse;renderFilms();}}else if(b.dataset.filmView){filmsView=b.dataset.filmView;renderFilms();}else if(b.dataset.filmOpen)filmOpen(b.dataset.filmOpen);else if(b.id==='filmsAdd')filmOpen(null);else if(b.id==='filmsPdf')filmPrint();});$('#filmsYear').onchange=ev=>{if(filmConfirmClose()){filmsYear=ev.target.value;renderFilms();}else ev.target.value=filmsYear;};}
+    function openFilmFromDay(ev){if(!filmAllowed())return;closeDay();if(!filmConfirmClose())return;filmsYear=ev.filmYear;filmsCourse=ev.filmCourse;setCollapsed($('#filmsCard'),false);renderFilms();filmOpen(ev.filmId);}
+
     function renderAll(){
+      renderFilms();
       renderCalendar();
       renderTodos();
       renderNotes();
@@ -4221,6 +4323,7 @@ todoActiveList.appendChild(item);
     if(financePaymentKind) financePaymentKind.addEventListener("change",function(){if(financePaymentKind.value==="deposit"&&!financePaymentAmount.value)financePaymentAmount.value="300";});
 
     // Init
+    initFilms();
     applyTheme(getSavedTheme(), false);
     var now = new Date();
     currentYear = now.getFullYear();
@@ -4355,6 +4458,7 @@ function switchStateForCurrentSession(){
     currentView = "calendar";
     todayViewOffset = 0;
     administrationActiveSection = null;
+    filmResetSession();
     state = loadState();
     syncNotesUiFromState();
     renderAll();
