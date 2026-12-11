@@ -377,7 +377,7 @@
             <div class="filmsToolbar"><div class="filmsTabs"><button type="button" class="btn primary" data-film-view="timeline">Calendario</button><button type="button" class="btn" data-film-view="cards">Schede</button><button type="button" class="btn" data-film-view="people">Partecipazioni</button></div>
               <button type="button" class="btn" id="filmsAdd">+ Cortometraggio</button></div>
             <div id="filmsContent"></div><div id="filmsWarnings"></div><div id="filmsEditor" hidden></div>
-            <div class="filmsExport"><label><input type="checkbox" id="filmsPdfAll" checked> Entrambi i corsi</label><label><input type="checkbox" id="filmsPdfCrew" checked> Includi troupe</label><label><input type="checkbox" id="filmsPdfNotes"> Includi note interne</label><button type="button" class="btn primary" id="filmsPdf">Esporta PDF / Stampa</button></div>
+            <div class="filmsExport"><label><input type="checkbox" id="filmsPdfAll" checked> Entrambi i corsi</label><label><input type="checkbox" id="filmsPdfCrew" checked> Includi troupe</label><label><input type="checkbox" id="filmsPdfNotes"> Includi note interne</label><div class="filmsExportActions"><button type="button" class="btn primary" id="filmsPdf">Esporta PDF / Stampa</button><button type="button" class="btn" id="filmsSharePdf">↗ Condividi PDF</button></div></div><p id="filmsShareStatus" class="hint" role="status" aria-live="polite" hidden></p>
             <p class="hint">Riservato ad Admin e Soci. Il PDF contiene solo i dati selezionati; le note interne sono escluse per impostazione predefinita.</p>
           </div>
         </div>
@@ -1123,6 +1123,7 @@
   <script src="oggi/today-data-2026-07.js"></script>
   <script src="oggi/today-utils.js"></script>
   <script src="oggi/today-view.js"></script>
+  <script src="films-pdf.js"></script>
   <script src="app.js"></script>
   <script src="account.js"></script>
 <script>

@@ -1,10 +1,11 @@
-const CACHE_NAME = "sdac-studio-films-v4-1";
+const CACHE_NAME = "sdac-studio-films-v4-2";
 
 const APP_SHELL = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./films-pdf.js",
   "./account.js",
   "./manifest.webmanifest",
   "./icons/icon.svg",
@@ -18,6 +19,7 @@ const NETWORK_FIRST_PATHS = new Set([
   "/",
   "/index.html",
   "/app.js",
+  "/films-pdf.js",
   "/account.js",
   "/style.css",
   "/manifest.webmanifest"

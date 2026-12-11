@@ -322,6 +322,21 @@ function validFilms(value) {
   return Object.entries(value).every(([year,films]) => /^\d{4}\/\d{4}$/.test(year) && Array.isArray(films) && films.length <= 100 && new Set(films.map(f=>f?.id)).size===films.length && films.every(f=> f && text(f.id,120) && f.id && ['regia','regia-avanzata'].includes(f.course) && text(f.director,500) && text(f.title,500) && date(f.pickup) && date(f.shoot) && date(f.edit) && f.pickup <= f.shoot && Date.parse(f.edit)-Date.parse(f.shoot)>=3*86400000 && ['plan','ready','shoot','edit','done'].includes(f.status) && text(f.notes,12000) && f.crew && typeof f.crew==='object' && !Array.isArray(f.crew) && Object.keys(f.crew).length <= 20 && Object.entries(f.crew).every(([k,v])=>text(k,80)&&text(v,1000))));
 }
 
+// Record only real production-calendar changes, not unrelated archive edits.
+function stampFilmUpdates(current, nextState, now) {
+  const previous = current?.filmProductions || {};
+  const next = nextState.filmProductions || {};
+  const stamps = {};
+  const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])) : value;
+  const compare = films => JSON.stringify(canonical((films || []).slice().sort((a,b)=>a.id.localeCompare(b.id))));
+  for(const year of Object.keys(next)) {
+    if(!/^\d{4}\/\d{4}$/.test(year)) continue;
+    if(!Object.prototype.hasOwnProperty.call(previous,year)||compare(previous[year])!==compare(next[year])) stamps[year]=now;
+    else if(typeof current?.filmUpdatedAt?.[year]==='string'&&Number.isFinite(Date.parse(current.filmUpdatedAt[year]))) stamps[year]=current.filmUpdatedAt[year];
+  }
+  nextState.filmUpdatedAt=stamps;
+}
+
 function projectStateForRole(data, role, user, test = false) {
   if (!data || typeof data !== "object") return null;
   if (role === "admin") { const projected=cloneJson(data); if (!projected.filmProductions) projected.filmProductions=seedFilms(test); return projected; }
@@ -538,6 +553,7 @@ export default async (req, context) => {
         return json({ok:false,error:"Salvataggio bloccato: cancellazione massiva non consentita. Contattare Admin."},409);
       }
       nextState.updatedAt = new Date().toISOString();
+      if (role === "admin" || role === "socio") stampFilmUpdates(current, nextState, nextState.updatedAt);
 
       // Keep a server-side snapshot before each accepted write.
       const snapshotKey = `before-writes/${new Date().toISOString().replace(/[:.]/g,"-")}-${crypto.randomUUID()}.json`;
@@ -558,6 +574,7 @@ export default async (req, context) => {
       return json({
         ok: true,
         updatedAt: nextState.updatedAt,
+        ...((role === "admin" || role === "socio") ? {filmUpdatedAt:nextState.filmUpdatedAt} : {}),
         key: stateKey,
         shared: true,
         environment: IS_TEST ? "TEST" : "PRODUZIONE",
